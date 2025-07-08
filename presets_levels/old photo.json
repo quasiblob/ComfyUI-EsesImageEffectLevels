@@ -1,0 +1,31 @@
+{
+  "levels": {
+    "rgb": {
+      "black_point": 0.023619018554687496,
+      "white_point": 0.8780182863099107,
+      "mid_point": 0.96
+    },
+    "r": {
+      "black_point": 0,
+      "white_point": 0.9003780323767709,
+      "mid_point": 1.86
+    },
+    "g": {
+      "black_point": 0,
+      "white_point": 0.9195337342163302,
+      "mid_point": 1.22
+    },
+    "b": {
+      "black_point": 0,
+      "white_point": 0.9543037788868646,
+      "mid_point": 0.77
+    },
+    "mask": {
+      "black_point": 0,
+      "white_point": 1,
+      "mid_point": 1
+    }
+  },
+  "output_black": 40.3809814453125,
+  "output_white": 249.6666259765625
+}

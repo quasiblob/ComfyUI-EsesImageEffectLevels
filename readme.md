@@ -34,7 +34,7 @@ This node is a single tool for tonal adjustments without the need to chain multi
 * **Multi-Channel Adjustments**:
     * Apply levels to the combined RGB channels for overall tonal control.
     * Isolate adjustments to individual Red, Green, or Blue channels for precise color grading.
-    * Apply a separate, dedicated level adjustment directly to an input mask.
+    * Apply a separate, dedicated level adjustment directly to an input mask!
 
 * **State Serialization**:
     * All level adjustments for all channels are saved with your workflow.
@@ -122,7 +122,7 @@ Eses Nodes/Image Adjustments
 
 ## Version History
 
-**2025.7.8 Version 1.1.0** Released public version
+**2025.7.10 Version 1.1.0** Released public version
 
 **2025.7.3 Version 1.0.0** Added histogram display
 

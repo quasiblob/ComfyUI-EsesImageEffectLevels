@@ -1,3 +1,52 @@
+// ==========================================================================
+// Eses Image Effect Levels
+// ==========================================================================
+//
+// Description:
+// The 'Eses Image Effect Levels' node provides a versatile, image editor style
+// levels adjustment tool directly within the ComfyUI interface. It allows for
+// precise, interactive control over the tonal range of images and masks,
+// complete with a live histogram for visual feedback.
+//
+// Key Features:
+//
+// - Interactive Controls:
+//   - An interactive preview of the level adjustments in the node.
+//   - Features sliders for input Black, Mid, and White points, as well as
+//     sliders for the final Output Black and White points.
+//   - A live histogram visualizes the tonal distribution of the selected 
+//     channel.
+//
+// - Multi-Channel Adjustments:
+//   - Apply level adjustments to the combined RGB channels for general 
+//     corrections.
+//   - Isolate adjustments to the individual Red, Green, or Blue channels.
+//   - Apply a separate level adjustment directly to an input mask.
+//
+// - State Serialization:
+//   - All level adjustments are saved with the workflow and restored on 
+//     reload.
+//   - The node's state persists after refreshing the browser page.
+//
+// - Live Preview:
+//   - The node displays a preview of the connected image with the level
+//     adjustments applied in real-time as you move the sliders.
+//
+// - Quality of Life Features:
+//   - "Set Auto Levels" button to automatically calculate optimal
+//      input levels.
+//   - A simple file-based preset system for saving and loading adjustment
+//     presets
+//   - "Reset" buttons to revert the current channel or all channels to 
+//     default values.
+//
+// Version: 1.1.0
+//
+// License: See LICENSE.txt
+//
+// ==========================================================================
+
+
 import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
 
@@ -10,7 +59,8 @@ const SLIDER_BOX_HEIGHT = 15;
 
 // --- PRESET HANDLING START ---
 
-// Global cache for presets to avoid fetching them for every single node
+// Global cache for presets to avoid 
+// fetching them for every single node
 let allPresets = null;
 
 async function getPresets() {
@@ -25,6 +75,7 @@ async function getPresets() {
             allPresets = {};
         }
     }
+    
     return allPresets;
 }
 

@@ -107,6 +107,7 @@ class EsesImageEffectLevels:
     def INPUT_TYPES(cls):
         # Load presets for the dropdown
         preset_names = ["None"] + sorted(list(load_presets().keys()))
+        
         return {
             "required": {
                 "preset": (preset_names,),
@@ -124,6 +125,7 @@ class EsesImageEffectLevels:
     RETURN_NAMES = ("adjusted_image", "adjusted_mask", "image", "mask")
     FUNCTION = "execute"
     CATEGORY = "Eses Nodes/Image Adjustments"
+
 
 
     # Helpers ---------

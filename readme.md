@@ -122,9 +122,12 @@ Eses Nodes/Image Adjustments
 
 ## Version History
 
+**2025.7.10 Version 1.2.0** Added per channel black and white point adjustments, save name and save button for presets
+
 **2025.7.10 Version 1.1.0** Released public version
 
 **2025.7.3 Version 1.0.0** Added histogram display
+
 
 
 ## ⚠️Disclaimer⚠️

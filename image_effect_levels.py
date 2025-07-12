@@ -14,17 +14,17 @@
 #   - An interactive preview of the level adjustments in the node.
 #   - Features sliders for input Black, Mid, and White points, as well as
 #     sliders for the final Output Black and White points.
-#   - A live histogram visualizes the tonal distribution of the selected 
+#   - A live histogram visualizes the tonal distribution of the selected
 #     channel.
 #
 # - Multi-Channel Adjustments:
-#   - Apply level adjustments to the combined RGB channels for general 
+#   - Apply level adjustments to the combined RGB channels for general
 #     corrections.
 #   - Isolate adjustments to the individual Red, Green, or Blue channels.
 #   - Apply a separate level adjustment directly to an input mask.
 #
 # - State Serialization:
-#   - All level adjustments are saved with the workflow and restored on 
+#   - All level adjustments are saved with the workflow and restored on
 #     reload.
 #   - The node's state persists after refreshing the browser page.
 #
@@ -37,10 +37,10 @@
 #      input levels.
 #   - A simple file-based preset system for saving and loading adjustment
 #     presets
-#   - "Reset" buttons to revert the current channel or all channels to 
+#   - "Reset" buttons to revert the current channel or all channels to
 #     default values.
 #
-# Version: 1.1.0
+# Version: 1.2.0
 #
 # License: See LICENSE.txt
 #
@@ -55,12 +55,13 @@ from io import BytesIO
 import base64
 import json
 import os
+import re
 from aiohttp import web
 
 
 # +++ Preset Handling Start +++
 
-# A dedicated folder for Levels presets 
+# A dedicated folder for Levels presets
 # to keep them separate from Curves presets
 PRESETS_DIR = os.path.join(os.path.dirname(__file__), "presets_levels")
 
@@ -82,11 +83,11 @@ def load_presets():
             preset_name = os.path.splitext(filename)[0]
             file_path = os.path.join(PRESETS_DIR, filename)
             try:
-                with open(file_path, "r") as f:
+                with open(file_path, "r", encoding="utf-8") as f:
                     presets[preset_name] = json.load(f)
             except Exception as e:
                 print(f"[EsesImageEffectLevels] Error loading preset file {filename}: {e}")
-    
+
     return presets
 
 # +++ Preset Handling End +++
@@ -95,8 +96,8 @@ def load_presets():
 
 class EsesImageEffectLevels:
 
-    DEFAULT_LEVELS = { "black_point": 0.0, "white_point": 1.0, "mid_point": 1.0 }
-    DEFAULT_ALL_LEVELS = { "rgb": DEFAULT_LEVELS, "r": DEFAULT_LEVELS, "g": DEFAULT_LEVELS, "b": DEFAULT_LEVELS, "mask": DEFAULT_LEVELS }
+    DEFAULT_LEVELS = { "black_point": 0.0, "white_point": 1.0, "mid_point": 1.0, "output_black": 0, "output_white": 255 }
+    DEFAULT_ALL_LEVELS = { "rgb": DEFAULT_LEVELS.copy(), "r": DEFAULT_LEVELS.copy(), "g": DEFAULT_LEVELS.copy(), "b": DEFAULT_LEVELS.copy(), "mask": DEFAULT_LEVELS.copy() }
     DEFAULT_ALL_LEVELS_JSON = json.dumps(DEFAULT_ALL_LEVELS)
 
     @classmethod
@@ -107,14 +108,12 @@ class EsesImageEffectLevels:
     def INPUT_TYPES(cls):
         # Load presets for the dropdown
         preset_names = ["None"] + sorted(list(load_presets().keys()))
-        
+
         return {
             "required": {
                 "preset": (preset_names,),
                 "channel": (["RGB", "Red", "Green", "Blue", "Mask"],),
                 "all_levels_json": ("STRING", {"default": cls.DEFAULT_ALL_LEVELS_JSON, "multiline": True}),
-                "output_black": ("INT", {"default": 0, "min": 0, "max": 255, "step": 1}),
-                "output_white": ("INT", {"default": 255, "min": 0, "max": 255, "step": 1}),
                 "auto_levels": ("BOOLEAN", {"default": False}),
             },
             "optional": {"image": ("IMAGE",), "mask": ("MASK",)},
@@ -158,6 +157,14 @@ class EsesImageEffectLevels:
     @staticmethod
     def _apply_output_levels(pil_img, out_black, out_white):
         if out_black == 0 and out_white == 255: return pil_img
+
+        # Clamp values to be safe
+        out_black = max(0, min(255, out_black))
+        out_white = max(0, min(255, out_white))
+
+        if out_white <= out_black:
+            out_white = out_black + 1
+
         output_range = out_white - out_black
         lookup_table = [int(out_black + (i/255.0 * output_range)) for i in range(256)]
 
@@ -165,19 +172,33 @@ class EsesImageEffectLevels:
 
 
     @classmethod
-    def process_image(cls, pil_image, levels_dict, out_black, out_white):
-        img_after_input_levels = cls._apply_levels(pil_image.copy(), levels_dict["rgb"])
-        r_chan, g_chan, b_chan = img_after_input_levels.split()
-        r_adj = cls._apply_levels(r_chan, levels_dict["r"]); g_adj = cls._apply_levels(g_chan, levels_dict["g"]); b_adj = cls._apply_levels(b_chan, levels_dict["b"])
-        img_merged = Image.merge("RGB", (r_adj, g_adj, b_adj))
+    def process_image(cls, pil_image, levels_dict):
+        # Apply global RGB input levels
+        img_after_input = cls._apply_levels(pil_image.copy(), levels_dict["rgb"])
+        # Apply global RGB output levels
+        img_after_rgb_output = cls._apply_output_levels(img_after_input, levels_dict["rgb"].get("output_black", 0), levels_dict["rgb"].get("output_white", 255))
 
-        return cls._apply_output_levels(img_merged, out_black, out_white)
+        r_chan, g_chan, b_chan = img_after_rgb_output.split()
+
+        # Adjust Red channel with its own input and output levels
+        r_adj_in = cls._apply_levels(r_chan, levels_dict["r"])
+        r_adj_out = cls._apply_output_levels(r_adj_in, levels_dict["r"].get("output_black", 0), levels_dict["r"].get("output_white", 255))
+
+        # Adjust Green channel with its own input and output levels
+        g_adj_in = cls._apply_levels(g_chan, levels_dict["g"])
+        g_adj_out = cls._apply_output_levels(g_adj_in, levels_dict["g"].get("output_black", 0), levels_dict["g"].get("output_white", 255))
+
+        # Adjust Blue channel with its own input and output levels
+        b_adj_in = cls._apply_levels(b_chan, levels_dict["b"])
+        b_adj_out = cls._apply_output_levels(b_adj_in, levels_dict["b"].get("output_black", 0), levels_dict["b"].get("output_white", 255))
+
+        return Image.merge("RGB", (r_adj_out, g_adj_out, b_adj_out))
 
 
 
     # Main function --------------
 
-    def execute(self, preset, channel, auto_levels, all_levels_json, output_black, output_white, image=None, mask=None, prompt=None, extra_pnginfo=None, unique_id=None):
+    def execute(self, preset, channel, auto_levels, all_levels_json, image=None, mask=None, prompt=None, extra_pnginfo=None, unique_id=None):
         all_levels = json.loads(all_levels_json)
 
         if auto_levels and image is not None:
@@ -208,26 +229,38 @@ class EsesImageEffectLevels:
             all_levels['rgb']['white_point'] = white_level / 255.0
             all_levels['rgb']['mid_point'] = 1.0
 
+            # Reset output levels for all channels
+            for channel_key in all_levels:
+                if 'output_black' in all_levels[channel_key]:
+                    all_levels[channel_key]['output_black'] = 0
+                if 'output_white' in all_levels[channel_key]:
+                    all_levels[channel_key]['output_white'] = 255
+
+
         adjusted_image_tensor = image
         if image is not None:
-            img_batch = [torch.from_numpy(np.array(self.process_image(Image.fromarray(np.clip(255. * i.cpu().numpy(), 0, 255).astype(np.uint8)), all_levels, output_black, output_white)).astype(np.float32) / 255.0) for i in image]
+            img_batch = [torch.from_numpy(np.array(self.process_image(Image.fromarray(np.clip(255. * i.cpu().numpy(), 0, 255).astype(np.uint8)), all_levels)).astype(np.float32) / 255.0) for i in image]
             adjusted_image_tensor = torch.stack(img_batch)
 
         adjusted_mask_tensor = mask
 
         if mask is not None:
             mask_pil_batch = [Image.fromarray((m.cpu().numpy()*255).astype(np.uint8), 'L') for m in mask]
-            mask_levels_adjusted = [self._apply_levels(m, all_levels["mask"]) for m in mask_pil_batch]
-            
-            # Skip applying output levels to the mask;
-            # use the result from input levels directly.
-            mask_batch = [torch.from_numpy(np.array(m).astype(np.float32) / 255.0) for m in mask_levels_adjusted]
-            adjusted_mask_tensor = torch.stack(mask_batch)
+
+            mask_batch_adjusted = []
+            for m in mask_pil_batch:
+                m_after_input = self._apply_levels(m, all_levels["mask"])
+                m_after_output = self._apply_output_levels(m_after_input, all_levels["mask"].get("output_black", 0), all_levels["mask"].get("output_white", 255))
+                mask_batch_adjusted.append(m_after_output)
+
+            mask_batch_tensors = [torch.from_numpy(np.array(m).astype(np.float32) / 255.0) for m in mask_batch_adjusted]
+            adjusted_mask_tensor = torch.stack(mask_batch_tensors)
+
 
         if unique_id:
             img_base64, mask_base64 = None, None
 
-            # Only prepare preview data if an image 
+            # Only prepare preview data if an image
             # or mask is actually connected
             if image is not None:
                 img_pil_preview = Image.fromarray(np.clip(255. * image[0].cpu().numpy(), 0, 255).astype(np.uint8))
@@ -242,19 +275,64 @@ class EsesImageEffectLevels:
                 buffered = BytesIO()
                 mask_pil_preview.save(buffered, format="PNG")
                 mask_base64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
-            
+
             if image is not None or mask is not None:
                 PromptServer.instance.send_sync("eses.levels_preview_base", {
-                    "node_id": unique_id, 
-                    "image_data": img_base64, 
-                    "mask_data": mask_base64, 
+                    "node_id": unique_id,
+                    "image_data": img_base64,
+                    "mask_data": mask_base64,
                     "updated_levels": all_levels if auto_levels else None
                 })
 
         return (adjusted_image_tensor, adjusted_mask_tensor, image, mask)
 
 
+
 # Routes ----------------------
+
+@PromptServer.instance.routes.post("/eses_levels/save_preset")
+async def eses_levels_save_preset(request):
+    """
+    API endpoint to save a new preset to a file.
+    """
+    try:
+        data = await request.json()
+        preset_name = data.get("preset_name")
+        preset_data = data.get("preset_data")
+
+        if not preset_name or not preset_data:
+            return web.json_response({"success": False, "message": "Preset name or data is missing."}, status=400)
+
+        # Sanitize the filename to prevent security 
+        # issues like path traversal.
+        # Remove any leading/trailing whitespace.
+        sanitized_name = preset_name.strip()
+        
+        # Replace spaces with underscores.
+        sanitized_name = sanitized_name.replace(" ", "_")
+        
+        # Allow only alphanumeric characters, 
+        # underscores, and hyphens.
+        sanitized_name = re.sub(r'[^\w\-_]', '', sanitized_name)
+
+        if not sanitized_name:
+            return web.json_response({"success": False, "message": "Invalid preset name after sanitization."}, status=400)
+
+        file_path = os.path.join(PRESETS_DIR, f"{sanitized_name}.json")
+
+        with open(file_path, 'w', encoding='utf-8') as f:
+            json.dump(preset_data, f, indent=4)
+        
+        # Return success and the 
+        # updated list of presets
+        updated_presets = load_presets()
+        
+        return web.json_response({"success": True, "message": "Preset saved successfully.", "presets": updated_presets})
+
+    except Exception as e:
+        print(f"[EsesImageEffectLevels] Error saving preset: {e}")
+        return web.json_response({"success": False, "message": str(e)}, status=500)
+
 
 @PromptServer.instance.routes.get("/eses_levels/get_presets")
 async def eses_levels_get_presets(request):
@@ -303,8 +381,7 @@ async def eses_levels_get_histogram(request):
 async def eses_levels_apply_endpoint(request):
     data = await request.json()
     base_data_b64 = data.get("base_data_b64"); all_levels_json = data.get("all_levels_json")
-    base_data_type = data.get("base_data_type", "image"); output_black = data.get("output_black", 0)
-    output_white = data.get("output_white", 255)
+    base_data_type = data.get("base_data_type", "image")
 
     if not base_data_b64 or not all_levels_json:
         return web.json_response({"error": "Missing data"}, status=400)
@@ -314,17 +391,12 @@ async def eses_levels_apply_endpoint(request):
 
         if base_data_type == 'mask':
             mask_levels_adjusted = EsesImageEffectLevels._apply_levels(base_img.convert("L"), all_levels["mask"])
-            
-            # When processing the mask, ALWAYS use 
-            # default output levels, ignoring slider values.
-            adjusted_img = EsesImageEffectLevels._apply_output_levels(mask_levels_adjusted, 0, 255)
+            adjusted_img = EsesImageEffectLevels._apply_output_levels(mask_levels_adjusted, all_levels["mask"].get("output_black", 0), all_levels["mask"].get("output_white", 255))
         else:
-            adjusted_img = EsesImageEffectLevels.process_image(base_img.convert("RGB"), all_levels, output_black, output_white)
+            adjusted_img = EsesImageEffectLevels.process_image(base_img.convert("RGB"), all_levels)
 
         buffered = BytesIO(); adjusted_img.save(buffered, format="PNG")
 
         return web.json_response({"adjusted_image_data": base64.b64encode(buffered.getvalue()).decode("utf-8")})
 
     except Exception as e: return web.json_response({"error": str(e)}, status=500)
-
-    

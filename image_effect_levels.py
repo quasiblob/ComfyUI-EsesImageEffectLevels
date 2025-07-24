@@ -39,8 +39,9 @@
 #     presets
 #   - "Reset" buttons to revert the current channel or all channels to
 #     default values.
+#   - Adjustable auto levels sensitivity for fine-tuned automatic adjustments.
 #
-# Version: 1.2.0
+# Version: 1.3.1
 #
 # License: See LICENSE.txt
 #
@@ -115,6 +116,8 @@ class EsesImageEffectLevels:
                 "channel": (["RGB", "Red", "Green", "Blue", "Mask"],),
                 "all_levels_json": ("STRING", {"default": cls.DEFAULT_ALL_LEVELS_JSON, "multiline": True}),
                 "auto_levels": ("BOOLEAN", {"default": False}),
+                "auto_color": ("BOOLEAN", {"default": False}),
+                "auto_sensitivity": ("FLOAT", {"default": 0.002, "min": 0.0001, "max": 0.05, "step": 0.0001, "round": 0.0001}),
             },
             "optional": {"image": ("IMAGE",), "mask": ("MASK",)},
             "hidden": {"prompt": "PROMPT", "extra_pnginfo": "EXTRA_PNGINFO", "unique_id": "UNIQUE_ID"},
@@ -195,46 +198,73 @@ class EsesImageEffectLevels:
         return Image.merge("RGB", (r_adj_out, g_adj_out, b_adj_out))
 
 
+    # Helper to calculate auto levels for 
+    # a single channel with configurable sensitivity
+    @staticmethod
+    def _calculate_auto_levels_for_channel(pil_channel_image, cutoff_multiplier=0.002):
+        hist = pil_channel_image.histogram()
+        total_pixels = pil_channel_image.width * pil_channel_image.height
+
+        cutoff_pixels = total_pixels * cutoff_multiplier
+
+        black_level, pixel_sum = 0, 0
+        for i in range(256):
+            pixel_sum += hist[i]
+            if pixel_sum > cutoff_pixels:
+                black_level = i
+                break
+
+        white_level, pixel_sum = 255, 0
+        for i in range(255, -1, -1):
+            pixel_sum += hist[i]
+            if pixel_sum > cutoff_pixels:
+                white_level = i
+                break
+
+        if white_level <= black_level:
+            white_level = black_level + 1
+
+        return {
+            'black_point': black_level / 255.0,
+            'white_point': white_level / 255.0,
+            'mid_point': 1.0,
+            'output_black': 0,
+            'output_white': 255
+        }
+
 
     # Main function --------------
 
-    def execute(self, preset, channel, auto_levels, all_levels_json, image=None, mask=None, prompt=None, extra_pnginfo=None, unique_id=None):
+    def execute(self, preset, channel, auto_levels, auto_color, auto_sensitivity, all_levels_json, image=None, mask=None, prompt=None, extra_pnginfo=None, unique_id=None):
         all_levels = json.loads(all_levels_json)
 
-        if auto_levels and image is not None:
-            pil_image_for_analysis = Image.fromarray(np.clip(255. * image[0].cpu().numpy(), 0, 255).astype(np.uint8)).convert('L')
-            hist = pil_image_for_analysis.histogram()
-            total_pixels = pil_image_for_analysis.width * pil_image_for_analysis.height
-            cutoff_pixels = total_pixels * 0.001
-            black_level, pixel_sum = 0, 0
+        if image is not None and (auto_levels or auto_color):
+            pil_image_rgb = Image.fromarray(np.clip(255. * image[0].cpu().numpy(), 0, 255).astype(np.uint8)).convert('RGB')
 
-            for i in range(256):
-                pixel_sum += hist[i]
+            # Handle Auto Levels for RGB channel
+            if auto_levels:
+                pil_image_l = pil_image_rgb.convert('L')
+                rgb_auto_levels = self._calculate_auto_levels_for_channel(pil_image_l, auto_sensitivity)
+                all_levels['rgb'] = rgb_auto_levels
+                
+                # Reset ALL levels (both input and output) for R, G, B, and mask channels when auto_levels is used
+                default_levels = self.DEFAULT_LEVELS.copy()
+                all_levels['r'] = default_levels.copy()
+                all_levels['g'] = default_levels.copy() 
+                all_levels['b'] = default_levels.copy()
+                all_levels['mask'] = default_levels.copy()
 
-                if pixel_sum > cutoff_pixels:
-                    black_level = i; break
-
-            white_level, pixel_sum = 255, 0
-
-            for i in range(255, -1, -1):
-                pixel_sum += hist[i]
-
-                if pixel_sum > cutoff_pixels:
-                    white_level = i; break
-
-            if white_level <= black_level:
-                white_level = black_level + 1
-
-            all_levels['rgb']['black_point'] = black_level / 255.0
-            all_levels['rgb']['white_point'] = white_level / 255.0
-            all_levels['rgb']['mid_point'] = 1.0
-
-            # Reset output levels for all channels
-            for channel_key in all_levels:
-                if 'output_black' in all_levels[channel_key]:
-                    all_levels[channel_key]['output_black'] = 0
-                if 'output_white' in all_levels[channel_key]:
-                    all_levels[channel_key]['output_white'] = 255
+            if auto_color:
+                r_chan, g_chan, b_chan = pil_image_rgb.split()
+                all_levels['r'] = self._calculate_auto_levels_for_channel(r_chan, auto_sensitivity)
+                all_levels['g'] = self._calculate_auto_levels_for_channel(g_chan, auto_sensitivity)
+                all_levels['b'] = self._calculate_auto_levels_for_channel(b_chan, auto_sensitivity)
+                
+                # Optionally reset RGB composite and mask 
+                # channels when auto_color is used
+                default_levels = self.DEFAULT_LEVELS.copy()
+                all_levels['rgb'] = default_levels.copy()
+                all_levels['mask'] = default_levels.copy()
 
 
         adjusted_image_tensor = image
@@ -281,7 +311,8 @@ class EsesImageEffectLevels:
                     "node_id": unique_id,
                     "image_data": img_base64,
                     "mask_data": mask_base64,
-                    "updated_levels": all_levels if auto_levels else None
+                    # UPDATED: Send updated_levels if either auto_levels or auto_color was triggered
+                    "updated_levels": all_levels if auto_levels or auto_color else None
                 })
 
         return (adjusted_image_tensor, adjusted_mask_tensor, image, mask)
@@ -303,15 +334,15 @@ async def eses_levels_save_preset(request):
         if not preset_name or not preset_data:
             return web.json_response({"success": False, "message": "Preset name or data is missing."}, status=400)
 
-        # Sanitize the filename to prevent security 
+        # Sanitize the filename to prevent security
         # issues like path traversal.
         # Remove any leading/trailing whitespace.
         sanitized_name = preset_name.strip()
-        
+
         # Replace spaces with underscores.
         sanitized_name = sanitized_name.replace(" ", "_")
-        
-        # Allow only alphanumeric characters, 
+
+        # Allow only alphanumeric characters,
         # underscores, and hyphens.
         sanitized_name = re.sub(r'[^\w\-_]', '', sanitized_name)
 
@@ -322,11 +353,11 @@ async def eses_levels_save_preset(request):
 
         with open(file_path, 'w', encoding='utf-8') as f:
             json.dump(preset_data, f, indent=4)
-        
-        # Return success and the 
+
+        # Return success and the
         # updated list of presets
         updated_presets = load_presets()
-        
+
         return web.json_response({"success": True, "message": "Preset saved successfully.", "presets": updated_presets})
 
     except Exception as e:

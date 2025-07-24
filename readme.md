@@ -17,11 +17,9 @@ This node is a single tool for tonal adjustments without the need to chain multi
 
 💡 No other requirements than having ComfyUI installed.
 
-💡 Simple save presets feature:
+💡 NEW - Output black and white points adjustment
 
-* Press the node `Copy Settings` button, and then create a `"your preset name.json"` file in the custom node's `/presets_levels` folder
-* Paste the levels data inside the `"your preset name.json"` file. 
-* Next time you reload ComfyUI or its webpage, the new preset can be found in the `Preset` -dropdown.
+💡 NEW - Auto Levels and Auto Colors buttons
 
 
 ## Features
@@ -42,8 +40,13 @@ This node is a single tool for tonal adjustments without the need to chain multi
 
 * **Quality of Life Features**:
     * Automatic resizing of the node to best fit the aspect ratio of the input image.
-    * "Set Auto Levels" button to automatically find optimal black and white points.
+    * "Set Auto Levels" and "Set Auto Color" buttons to automatically find optimal black and white points.
     * "Reset All Levels" button to instantly revert all channels to their default state.
+
+* **Save Presets Feature**:
+    * Adjust settings and then enter your preset name in the field, then press the `Save Preset` button.
+    * Next time you reload ComfyUI or its webpage, the new preset can be found in the `Preset` -dropdown.
+
 
 
 ## Requirements
@@ -121,6 +124,8 @@ Eses Nodes/Image Adjustments
 
 
 ## Version History
+
+**2025.7.24 Version 1.3.1** Auto levels and auto color functionality, with adjustable sensitivity control
 
 **2025.7.10 Version 1.2.0** Added per channel black and white point adjustments, save name and save button for presets
 

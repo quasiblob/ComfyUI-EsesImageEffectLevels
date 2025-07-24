@@ -1,0 +1,37 @@
+{
+    "rgb": {
+        "black_point": 0,
+        "white_point": 1,
+        "mid_point": 1,
+        "output_black": 0,
+        "output_white": 255
+    },
+    "r": {
+        "black_point": 0,
+        "white_point": 1,
+        "mid_point": 2.97,
+        "output_black": 0,
+        "output_white": 255
+    },
+    "g": {
+        "black_point": 0,
+        "white_point": 1,
+        "mid_point": 1,
+        "output_black": 0,
+        "output_white": 255
+    },
+    "b": {
+        "black_point": 0,
+        "white_point": 1,
+        "mid_point": 1,
+        "output_black": 0,
+        "output_white": 255
+    },
+    "mask": {
+        "black_point": 0,
+        "white_point": 1,
+        "mid_point": 1,
+        "output_black": 0,
+        "output_white": 255
+    }
+}

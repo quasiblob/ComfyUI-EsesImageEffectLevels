@@ -39,8 +39,9 @@
 //     presets
 //   - "Reset" buttons to revert the current channel or all channels to
 //     default values.
+//   - Adjustable auto levels sensitivity for fine-tuned automatic adjustments.
 //
-// Version: 1.2.0
+// Version: 1.3.1
 //
 // License: See LICENSE.txt
 //
@@ -50,12 +51,12 @@
 import { app } from "/scripts/app.js";
 import { api } from "/scripts/api.js";
 
-const HEADER_HEIGHT = 370;
+const HEADER_HEIGHT = 445;
 const PADDING = 10;
 const HISTOGRAM_AREA_HEIGHT = 40;
 const AREA_SPACING = 8;
 const SLIDER_BOX_HEIGHT = 15;
-const OUTPUT_SLIDER_AREA_HEIGHT = 20; 
+const OUTPUT_SLIDER_AREA_HEIGHT = 20;
 
 
 // --- PRESET HANDLING START ---
@@ -92,14 +93,14 @@ app.registerExtension({
 
     // --- PRESET HANDLING START ---
     async beforeRegisterNodeDef(nodeType, nodeData, app) {
-        
+
         // Runs once when the node definition is being registered.
         // Dynamically add the preset names to the combo box definition.
         if (nodeData.name === "EsesImageEffectLevels") {
             const presets = await getPresets();
             const presetNames = ["None", ...Object.keys(presets)];
 
-            // Find the 'preset' input in the node's 
+            // Find the 'preset' input in the node's
             // definition and update its options
             const presetInput = nodeData.input.required.preset;
             if (presetInput) {
@@ -115,13 +116,17 @@ app.registerExtension({
         if (node.comfyClass === "EsesImageEffectLevels") {
             const originalConfigure = node.configure;
             const originalSerialize = node.serialize;
-            node.size = [256, 555]; // Adjusted default size for new slider
+            
+            node.size = [256, 575];
             node.imagePreview = null;
             node.originalImage = null;
             node.originalMask = null;
             node.isManuallyResized = false;
             node.dragging = null;
             node.resetButtonState = 'idle';
+            
+            // Add state for auto color button
+            node.autoColorButtonState = 'idle';
             node.onResize = function () { this.isManuallyResized = true; };
 
             const defaultLevels = () => ({ black_point: 0.0, white_point: 1.0, mid_point: 1.0, output_black: 0, output_white: 255 });
@@ -138,19 +143,19 @@ app.registerExtension({
                 if (!levels)
                     return;
 
-                if (blackWidget) 
+                if (blackWidget)
                     blackWidget.value = parseFloat(levels.black_point.toFixed(2));
-                
-                if (midWidget) 
+
+                if (midWidget)
                     midWidget.value = parseFloat(levels.mid_point.toFixed(2));
-                
-                if (whiteWidget) 
+
+                if (whiteWidget)
                     whiteWidget.value = parseFloat(levels.white_point.toFixed(2));
-                
-                if (outputBlackWidget) 
+
+                if (outputBlackWidget)
                     outputBlackWidget.value = Math.round(levels.output_black);
-                
-                if (outputWhiteWidget) 
+
+                if (outputWhiteWidget)
                     outputWhiteWidget.value = Math.round(levels.output_white);
             }
 
@@ -199,17 +204,23 @@ app.registerExtension({
             function setupCustomWidgets() {
                 const levelsWidget = node.widgets.find(w => w.name === "all_levels_json");
                 const channelWidget = node.widgets.find(w => w.name === "channel");
-
-                if (!levelsWidget || !channelWidget) 
+                
+                // Hide the boolean widgets that are only used for triggering
+                const autoLevelsWidget = node.widgets.find(w => w.name === "auto_levels");
+                const autoColorWidget = node.widgets.find(w => w.name === "auto_color");
+                
+                if (!levelsWidget || !channelWidget)
                     return;
 
                 levelsWidget.type = "hidden";
+                if (autoLevelsWidget) autoLevelsWidget.type = "hidden";
+                if (autoColorWidget) autoColorWidget.type = "hidden";
                 const channelMap = { "RGB": "rgb", "Red": "r", "Green": "g", "Blue": "b", "Mask": "mask" };
                 node.activeChannel = channelMap[channelWidget.value] || "rgb";
 
                 if (!node.widgets.find(w => w.name === "Black")) {
                     blackWidget = node.addWidget("number", "Black", 0.0, (val) => {
-                        
+
                         if (node.allLevels[node.activeChannel]) {
                             node.allLevels[node.activeChannel].black_point = val;
                             node.sendLevelUpdateToPython();
@@ -217,7 +228,7 @@ app.registerExtension({
                     }, { min: 0.0, max: 1.0, step: 0.01, precision: 2 });
 
                     midWidget = node.addWidget("number", "Mid", 1.0, (val) => {
-                        
+
                         if (node.allLevels[node.activeChannel]) {
                             node.allLevels[node.activeChannel].mid_point = val;
                             node.sendLevelUpdateToPython();
@@ -225,7 +236,7 @@ app.registerExtension({
                     }, { min: 0.01, max: 9.99, step: 0.01, precision: 2 });
 
                     whiteWidget = node.addWidget("number", "White", 1.0, (val) => {
-                        
+
                         if (node.allLevels[node.activeChannel]) {
                             node.allLevels[node.activeChannel].white_point = val;
                             node.sendLevelUpdateToPython();
@@ -233,7 +244,7 @@ app.registerExtension({
                     }, { min: 0.0, max: 1.0, step: 0.01, precision: 2 });
 
                     outputBlackWidget = node.addWidget("number", "Output Black", 0, (val) => {
-                        
+
                         if (node.allLevels[node.activeChannel]) {
                             node.allLevels[node.activeChannel].output_black = val;
                             node.sendLevelUpdateToPython();
@@ -241,7 +252,7 @@ app.registerExtension({
                     }, { min: 0, max: 255, step: 1, precision: 0 });
 
                     outputWhiteWidget = node.addWidget("number", "Output White", 255, (val) => {
-                        
+
                         if (node.allLevels[node.activeChannel]) {
                             node.allLevels[node.activeChannel].output_white = val;
                             node.sendLevelUpdateToPython();
@@ -257,20 +268,20 @@ app.registerExtension({
                 }
 
                 // --- PRESET HANDLING START ---
-                
+
                 // Remove old "Copy Settings" button if it exists
                 const copySettingsButton = node.widgets.find(w => w.name === "Copy Settings");
-                
+
                 if(copySettingsButton)
                     node.widgets.splice(node.widgets.indexOf(copySettingsButton), 1);
 
                 // Add "Preset Name" text field and "Save Preset" button
                 if (!node.widgets.find(w => w.name === "Preset Name")) {
                     const presetNameWidget = node.addWidget("string", "Preset Name", "", {});
-                    
+
                     node.addWidget("button", "Save Preset", null, async () => {
                         const name = presetNameWidget.value;
-                        
+
                         if (!name || !name.trim()) {
                             alert("Please enter a preset name.");
                             return;
@@ -290,21 +301,21 @@ app.registerExtension({
 
                             if (res.success) {
                                 alert(`Preset '${name}' saved successfully!`);
-                                
+
                                 // Refresh the presets in the dropdown
                                 allPresets = res.presets;
                                 const presetWidget = node.widgets.find(w => w.name === "preset");
-                                
+
                                 if(presetWidget) {
                                     presetWidget.options.values = ["None", ...Object.keys(allPresets)];
                                     presetWidget.value = name;
                                 }
                                 presetNameWidget.value = "";
-                            } 
+                            }
                             else {
                                 alert(`Error saving preset: ${res.message}`);
                             }
-                        } 
+                        }
                         catch (e) {
                             console.error("[EsesImageEffectLevels] Error saving preset:", e);
                             alert(`An error occurred: ${e}`);
@@ -315,14 +326,15 @@ app.registerExtension({
                 const presetWidget = node.widgets.find(w => w.name === "preset");
                 if (presetWidget) {
                     presetWidget.callback = async (value) => {
-                        
-                        if (value === "None") 
+
+                        if (value === "None")
                             return;
 
                         const presets = await getPresets();
                         const selectedPreset = presets[value];
 
                         if (selectedPreset) {
+                            
                             // Create a fresh default state
                             const newLevels = resetAllLevels();
                             const loadedLevels = JSON.parse(JSON.stringify(selectedPreset));
@@ -330,7 +342,7 @@ app.registerExtension({
                             // Deep merge the loaded preset into the default state.
                             // This ensures compatibility with older presets.
                             for (const channelKey in newLevels) {
-                                
+
                                 if (loadedLevels[channelKey]) {
                                     Object.assign(newLevels[channelKey], loadedLevels[channelKey]);
                                 }
@@ -346,12 +358,10 @@ app.registerExtension({
 
                 // --- PRESET HANDLING END ---
 
-
-
                 if (!node.widgets.find(w => w.name === "Set Auto Levels")) {
                     node.addWidget("button", "Set Auto Levels", null, () => {
                         const autoLevelsWidget = node.widgets.find(w => w.name === "auto_levels");
-                        
+
                         if (autoLevelsWidget) {
                             const originalValue = autoLevelsWidget.value;
                             autoLevelsWidget.value = true;
@@ -361,9 +371,28 @@ app.registerExtension({
                     });
                 }
 
+                // Add "Set Auto Color" button
+                if (!node.widgets.find(w => w.name === "Set Auto Color")) {
+                    
+                    node.addWidget("button", "Set Auto Color", null, () => {
+                        
+                        const autoColorWidget = node.widgets.find(w => w.name === "auto_color");
+                        
+                        if (autoColorWidget) {
+                            const originalValue = autoColorWidget.value;
+                            autoColorWidget.value = true;
+                            app.queuePrompt();
+                        
+                            // Reset the value back to false after a short delay
+                            setTimeout(() => { autoColorWidget.value = originalValue; }, 100);
+                        }
+                    });
+                }
+
+
                 const oldResetBtn = node.widgets.find(w => w && w.name && (w.name.startsWith("Reset") || w.name.startsWith("CONFIRM")));
-                
-                if (oldResetBtn) 
+
+                if (oldResetBtn)
                     node.widgets.splice(node.widgets.indexOf(oldResetBtn), 1);
 
                 const resetButton = node.addWidget("button", node.getResetButtonName(), null, node.resetButtonCallback.bind(node));
@@ -371,7 +400,7 @@ app.registerExtension({
                 channelWidget.callback = (value) => {
                     node.activeChannel = channelMap[value] || "rgb";
                     resetButton.name = node.getResetButtonName();
-                    
+
                     updateWidgetsFromState();
                     node.updateHistogram();
                     node.sendLevelUpdateToPython();
@@ -380,11 +409,11 @@ app.registerExtension({
 
             node.configure = function (data) {
                 originalConfigure.apply(this, arguments);
-                
-                if (data.custom_all_levels) { 
-                    this.allLevels = data.custom_all_levels; 
+
+                if (data.custom_all_levels) {
+                    this.allLevels = data.custom_all_levels;
                 }
-                
+
                 setupCustomWidgets();
                 updateWidgetsFromState();
             };
@@ -401,10 +430,13 @@ app.registerExtension({
 
                 getImageArea: function () {
                     const interactiveHeight = HISTOGRAM_AREA_HEIGHT + OUTPUT_SLIDER_AREA_HEIGHT + AREA_SPACING;
+                    
+                    // Moved image top edge down by the 
+                    // amount increased by HEADER_HEIGHT
                     const totalContentHeight = this.size[1] - HEADER_HEIGHT - PADDING * 2;
                     const imageAreaHeight = totalContentHeight - interactiveHeight;
 
-                    if (imageAreaHeight < 10) 
+                    if (imageAreaHeight < 10)
                         return null;
 
                     return { x: PADDING, y: HEADER_HEIGHT + PADDING, width: this.size[0] - PADDING * 2, height: imageAreaHeight };
@@ -412,8 +444,8 @@ app.registerExtension({
 
                 getBarArea: function () {
                     const imageArea = this.getImageArea();
-                    
-                    if (!imageArea) 
+
+                    if (!imageArea)
                         return null;
 
                     const barAreaHeight = HISTOGRAM_AREA_HEIGHT - SLIDER_BOX_HEIGHT - 4;
@@ -423,7 +455,7 @@ app.registerExtension({
                 getInputSliderArea: function () {
                     const barArea = this.getBarArea();
 
-                    if (!barArea) 
+                    if (!barArea)
                         return null;
 
                     return { x: PADDING, y: barArea.y + barArea.height + 4, width: this.size[0] - PADDING * 2, height: SLIDER_BOX_HEIGHT };
@@ -431,8 +463,8 @@ app.registerExtension({
 
                 getOutputSliderArea: function () {
                     const inputSliderArea = this.getInputSliderArea();
-                    
-                    if (!inputSliderArea) 
+
+                    if (!inputSliderArea)
                         return null;
 
                     return { x: PADDING, y: inputSliderArea.y + inputSliderArea.height + AREA_SPACING, width: this.size[0] - PADDING * 2, height: SLIDER_BOX_HEIGHT };
@@ -442,8 +474,8 @@ app.registerExtension({
                 updateHistogram: async function () {
                     const channelWidget = node.widgets.find(w => w.name === "channel");
                     let base_data_image = (this.activeChannel === 'mask') ? this.originalMask : this.originalImage;
-                    
-                    if (!base_data_image) 
+
+                    if (!base_data_image)
                         return;
 
                     this.histograms[this.activeChannel] = null;
@@ -455,7 +487,7 @@ app.registerExtension({
 
                     try {
                         const result = await api.fetchApi("/eses_levels/get_histogram", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ base_data_b64, channel_mode: channelWidget.value }) }).then(r => r.json());
-                        
+
                         if (result.histogram) {
                             this.histograms[this.activeChannel] = result.histogram;
                             this.setDirtyCanvas(true, true);
@@ -470,24 +502,24 @@ app.registerExtension({
                     this.setDirtyCanvas(true, true);
 
                     const levelsWidget = this.widgets.find(w => w.name === "all_levels_json");
-                    
-                    if (!levelsWidget) 
+
+                    if (!levelsWidget)
                         return;
 
                     levelsWidget.value = JSON.stringify(this.allLevels);
                     let base_data_type, base_data_image;
 
                     if (this.activeChannel === 'mask') {
-                        if (!this.originalMask) { 
-                            this.imagePreview = null; this.setDirtyCanvas(true, true); return; 
+                        if (!this.originalMask) {
+                            this.imagePreview = null; this.setDirtyCanvas(true, true); return;
                         }
 
                         base_data_type = 'mask';
                         base_data_image = this.originalMask;
                     }
                     else {
-                        if (!this.originalImage) { 
-                            this.imagePreview = null; this.setDirtyCanvas(true, true); return; 
+                        if (!this.originalImage) {
+                            this.imagePreview = null; this.setDirtyCanvas(true, true); return;
                         }
 
                         base_data_type = 'image';
@@ -508,13 +540,13 @@ app.registerExtension({
 
                     try {
                         const result = await api.fetchApi("/eses_levels/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(r => r.json());
-                        
+
                         if (result.adjusted_image_data) {
                             const img = new Image();
                             img.src = `data:image/png;base64,${result.adjusted_image_data}`;
-                            
-                            img.onload = () => { 
-                                this.imagePreview = img; this.setDirtyCanvas(true, true); 
+
+                            img.onload = () => {
+                                this.imagePreview = img; this.setDirtyCanvas(true, true);
                             };
                         }
                     }
@@ -522,19 +554,19 @@ app.registerExtension({
                 },
 
                 drawHistogram: function (ctx, area, data, step = 1) {
-                    if (!data || data.length === 0) 
+                    if (!data || data.length === 0)
                         return;
-                    
+
                     step = Math.max(1, Math.floor(step));
                     ctx.fillStyle = "#999";
                     const baseBarWidth = area.width / 256;
-                    
+
                     for (let i = 0; i < 256; i += step) {
                         const chunk = data.slice(i, i + step);
-                        
-                        if (chunk.length === 0) 
+
+                        if (chunk.length === 0)
                             continue;
-                        
+
                         const maxVal = Math.max(...chunk);
                         const barHeight = maxVal * area.height;
                         const barWidth = baseBarWidth * chunk.length;
@@ -558,8 +590,8 @@ app.registerExtension({
 
 
                 onDrawForeground: function (ctx) {
-                    
-                    if (this.flags?.collapsed) 
+
+                    if (this.flags?.collapsed)
                         return;
 
                     const imageArea = this.getImageArea();
@@ -567,7 +599,7 @@ app.registerExtension({
                     const inputSliderArea = this.getInputSliderArea();
                     const outputSliderArea = this.getOutputSliderArea();
 
-                    if (!imageArea || !barArea || !inputSliderArea || !outputSliderArea) 
+                    if (!imageArea || !barArea || !inputSliderArea || !outputSliderArea)
                         return;
 
                     if (this.imagePreview) {
@@ -591,7 +623,7 @@ app.registerExtension({
                     ctx.fillRect(inputSliderArea.x, inputSliderArea.y, inputSliderArea.width, inputSliderArea.height);
 
                     const histogramData = this.histograms[this.activeChannel];
-                    
+
                     if (histogramData) {
                         this.drawHistogram(ctx, barArea, histogramData, 1);
                     }
@@ -605,7 +637,7 @@ app.registerExtension({
                     const relativeRangeWidth = whiteX - blackX;
 
                     const midPointToSlider = (gamma) => {
-                        if (gamma >= 1.0) 
+                        if (gamma >= 1.0)
                             return 1.0 - (0.5 + ((gamma - 1.0) / 8.99) * 0.5);
                         else return 1.0 - (((gamma - 0.01) / 0.99) * 0.5);
                     };
@@ -640,8 +672,8 @@ app.registerExtension({
 
 
                 onMouseDown: function (event) {
-                    
-                    if (event.button !== 0) 
+
+                    if (event.button !== 0)
                         return false;
 
                     const localPos = app.canvas.convertEventToCanvasOffset(event);
@@ -649,8 +681,8 @@ app.registerExtension({
                     const mouseY = localPos[1] - this.pos[1];
 
                     const levels = this.allLevels[this.activeChannel];
-                    
-                    if (!levels) 
+
+                    if (!levels)
                         return false;
 
                     // Check output slider first
@@ -659,15 +691,15 @@ app.registerExtension({
                         mouseY > outputSliderArea.y && mouseY < outputSliderArea.y + outputSliderArea.height) {
 
                         const outBlackX = outputSliderArea.x + (levels.output_black / 255.0) * outputSliderArea.width;
-                        
-                        if (Math.abs(mouseX - outBlackX) < 10) { 
-                            this.dragging = 'output_black'; return true; 
+
+                        if (Math.abs(mouseX - outBlackX) < 10) {
+                            this.dragging = 'output_black'; return true;
                         }
 
                         const outWhiteX = outputSliderArea.x + (levels.output_white / 255.0) * outputSliderArea.width;
-                        
-                        if (Math.abs(mouseX - outWhiteX) < 10) { 
-                            this.dragging = 'output_white'; return true; 
+
+                        if (Math.abs(mouseX - outWhiteX) < 10) {
+                            this.dragging = 'output_white'; return true;
                         }
                     }
 
@@ -680,26 +712,26 @@ app.registerExtension({
                         const blackX = inputSliderArea.x + levels.black_point * inputSliderArea.width;
                         const whiteX = inputSliderArea.x + levels.white_point * inputSliderArea.width;
                         const relativeRangeWidth = whiteX - blackX;
-                        
+
                         const midPointToSlider = (gamma) => {
-                            if (gamma >= 1.0) { 
-                                return 1.0 - (0.5 + ((gamma - 1.0) / 8.99) * 0.5); 
+                            if (gamma >= 1.0) {
+                                return 1.0 - (0.5 + ((gamma - 1.0) / 8.99) * 0.5);
                             }
-                            else { 
-                                return 1.0 - (((gamma - 0.01) / 0.99) * 0.5); 
+                            else {
+                                return 1.0 - (((gamma - 0.01) / 0.99) * 0.5);
                             }
                         };
 
                         const midHandleX = blackX + (midPointToSlider(levels.mid_point) * relativeRangeWidth);
 
-                        if (Math.abs(mouseX - midHandleX) < 10) { 
-                            this.dragging = 'mid'; 
+                        if (Math.abs(mouseX - midHandleX) < 10) {
+                            this.dragging = 'mid';
                         }
-                        else if (Math.abs(mouseX - blackX) < 10) { 
-                            this.dragging = 'black'; 
+                        else if (Math.abs(mouseX - blackX) < 10) {
+                            this.dragging = 'black';
                         }
-                        else if (Math.abs(mouseX - whiteX) < 10) { 
-                            this.dragging = 'white'; 
+                        else if (Math.abs(mouseX - whiteX) < 10) {
+                            this.dragging = 'white';
                         }
                     }
 
@@ -709,20 +741,20 @@ app.registerExtension({
                 onMouseMove: function (event) {
                     if (event.buttons !== 1) {
 
-                        if (this.dragging) { 
-                            this.dragging = null; this.sendLevelUpdateToPython(); 
-                        } 
+                        if (this.dragging) {
+                            this.dragging = null; this.sendLevelUpdateToPython();
+                        }
                         return;
                     }
 
-                    if (!this.dragging) 
+                    if (!this.dragging)
                         return;
 
                     const localPos = app.canvas.convertEventToCanvasOffset(event);
                     const mouseX = localPos[0] - this.pos[0];
                     const levels = this.allLevels[this.activeChannel];
-                    
-                    if (!levels) 
+
+                    if (!levels)
                         return;
 
                     let needsUpdate = false;
@@ -730,38 +762,38 @@ app.registerExtension({
                     // Handle input slider dragging
                     if (this.dragging === 'black' || this.dragging === 'white' || this.dragging === 'mid') {
                         const inputSliderArea = this.getInputSliderArea();
-                       
-                        if (!inputSliderArea) 
+
+                        if (!inputSliderArea)
                             return;
 
                         if (this.dragging === 'black' || this.dragging === 'white') {
                             let newLevel = (mouseX - inputSliderArea.x) / inputSliderArea.width;
                             newLevel = Math.max(0.0, Math.min(1.0, newLevel));
-                            
-                            if (this.dragging === 'black') 
+
+                            if (this.dragging === 'black')
                                 levels.black_point = Math.min(newLevel, levels.white_point - 0.01);
-                            else 
+                            else
                                 levels.white_point = Math.max(newLevel, levels.black_point + 0.01);
                         }
                         else if (this.dragging === 'mid') {
                             const blackX = inputSliderArea.x + levels.black_point * inputSliderArea.width;
                             const whiteX = inputSliderArea.x + levels.white_point * inputSliderArea.width;
                             const relativeRangeWidth = whiteX - blackX;
-                            
-                            if (relativeRangeWidth < 1) 
+
+                            if (relativeRangeWidth < 1)
                                 return;
-                            
+
                             let relativePos = (mouseX - blackX) / relativeRangeWidth;
                             relativePos = Math.max(0.0, Math.min(1.0, relativePos));
                             let invertedPos = 1.0 - relativePos;
-                            
-                            if (invertedPos >= 0.5) { 
-                                levels.mid_point = 1.0 + ((invertedPos - 0.5) / 0.5) * (9.99 - 1.0); 
+
+                            if (invertedPos >= 0.5) {
+                                levels.mid_point = 1.0 + ((invertedPos - 0.5) / 0.5) * (9.99 - 1.0);
                             }
-                            else { 
-                                levels.mid_point = 0.01 + (invertedPos / 0.5) * (1.0 - 0.01); 
+                            else {
+                                levels.mid_point = 0.01 + (invertedPos / 0.5) * (1.0 - 0.01);
                             }
-                            
+
                             levels.mid_point = parseFloat(levels.mid_point.toFixed(2));
                         }
                         needsUpdate = true;
@@ -769,8 +801,8 @@ app.registerExtension({
                     // Handle output slider dragging
                     else if (this.dragging === 'output_black' || this.dragging === 'output_white') {
                         const outputSliderArea = this.getOutputSliderArea();
-                        
-                        if (!outputSliderArea) 
+
+                        if (!outputSliderArea)
                             return;
 
                         let newLevel = ((mouseX - outputSliderArea.x) / outputSliderArea.width) * 255;
@@ -778,7 +810,7 @@ app.registerExtension({
 
                         if (this.dragging === 'output_black') {
                             levels.output_black = Math.min(newLevel, levels.output_white - 1);
-                        } 
+                        }
                         else {
                             levels.output_white = Math.max(newLevel, levels.output_black + 1);
                         }
@@ -818,18 +850,21 @@ api.addEventListener("eses.levels_preview_base", ({ detail }) => {
     if (node) {
         node.isManuallyResized = false;
 
+        // Check for both auto_levels_updated 
+        // and auto_color_updated
         if (detail.updated_levels) {
-            // Runs for auto-levels. 
+            
+            // Runs for auto-levels or auto-color.
             // Update all widgets.
             node.allLevels = detail.updated_levels;
-            
+
             const channelWidget = node.widgets.find(w => w.name === "channel");
             const channelMap = { "RGB": "rgb", "Red": "r", "Green": "g", "Blue": "b", "Mask": "mask" };
-            
+
             node.activeChannel = channelMap[channelWidget.value] || "rgb";
 
-            // Refresh the widgets for the currently 
-            // selected channel to show the newly reset 
+            // Refresh the widgets for the currently
+            // selected channel to show the newly reset
             // output levels.
             const blackWidget = node.widgets.find(w => w.name === "Black");
             const midWidget = node.widgets.find(w => w.name === "Mid");
@@ -840,19 +875,19 @@ api.addEventListener("eses.levels_preview_base", ({ detail }) => {
             const levels = node.allLevels[node.activeChannel];
 
             if (levels) {
-                if (blackWidget) 
+                if (blackWidget)
                     blackWidget.value = parseFloat(levels.black_point.toFixed(2));
-                
-                if (midWidget) 
+
+                if (midWidget)
                     midWidget.value = parseFloat(levels.mid_point.toFixed(2));
-                
-                if (whiteWidget) 
+
+                if (whiteWidget)
                     whiteWidget.value = parseFloat(levels.white_point.toFixed(2));
-                
-                if (outputBlackWidget) 
+
+                if (outputBlackWidget)
                     outputBlackWidget.value = Math.round(levels.output_black);
-                
-                if (outputWhiteWidget) 
+
+                if (outputWhiteWidget)
                     outputWhiteWidget.value = Math.round(levels.output_white);
             }
         }
@@ -860,13 +895,13 @@ api.addEventListener("eses.levels_preview_base", ({ detail }) => {
         const onAssetLoad = async () => {
             if (!node.isManuallyResized) {
                 const sizingObj = node.originalImage || node.originalMask;
-                
+
                 if (sizingObj) {
                     const aspectRatio = sizingObj.naturalWidth / sizingObj.naturalHeight;
                     const imageDrawWidth = node.size[0] - PADDING * 2;
                     const imageDrawHeight = imageDrawWidth / aspectRatio;
                     const interactiveHeight = HISTOGRAM_AREA_HEIGHT + OUTPUT_SLIDER_AREA_HEIGHT + AREA_SPACING;
-                    
+
                     node.size[1] = imageDrawHeight + interactiveHeight + HEADER_HEIGHT + PADDING * 2;
                     node.isManuallyResized = true; // Set to true after auto-resize
                 }
@@ -876,22 +911,22 @@ api.addEventListener("eses.levels_preview_base", ({ detail }) => {
         };
 
         let assetsToLoad = 0;
-        
-        if (detail.image_data) 
+
+        if (detail.image_data)
             assetsToLoad++;
-        
-        if (detail.mask_data) 
+
+        if (detail.mask_data)
             assetsToLoad++;
-        
-        if (assetsToLoad === 0) { 
-            onAssetLoad(); return; 
+
+        if (assetsToLoad === 0) {
+            onAssetLoad(); return;
         }
 
         let loadedCount = 0;
-        const assetLoadedCallback = async () => { 
-            if (++loadedCount === assetsToLoad) { 
-                await onAssetLoad(); 
-            } 
+        const assetLoadedCallback = async () => {
+            if (++loadedCount === assetsToLoad) {
+                await onAssetLoad();
+            }
         };
 
         if (detail.image_data) {
@@ -899,9 +934,9 @@ api.addEventListener("eses.levels_preview_base", ({ detail }) => {
             img.src = "data:image/png;base64," + detail.image_data;
             img.onload = assetLoadedCallback;
             node.originalImage = img;
-        } 
-        else { 
-            node.originalImage = null; 
+        }
+        else {
+            node.originalImage = null;
         }
 
         if (detail.mask_data) {
@@ -909,9 +944,9 @@ api.addEventListener("eses.levels_preview_base", ({ detail }) => {
             mask.src = "data:image/png;base64," + detail.mask_data;
             mask.onload = assetLoadedCallback;
             node.originalMask = mask;
-        } 
-        else { 
-            node.originalMask = null; 
+        }
+        else {
+            node.originalMask = null;
         }
     }
 });

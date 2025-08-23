@@ -41,7 +41,7 @@
 #     default values.
 #   - Adjustable auto levels sensitivity for fine-tuned automatic adjustments.
 #
-# Version: 1.3.1
+# Version: 1.3.2
 #
 # License: See LICENSE.txt
 #
@@ -124,7 +124,7 @@ class EsesImageEffectLevels:
         }
 
     RETURN_TYPES = ("IMAGE", "MASK", "IMAGE", "MASK")
-    RETURN_NAMES = ("adjusted_image", "adjusted_mask", "image", "mask")
+    RETURN_NAMES = ("adjusted_image", "adjusted_mask", "IMAGE", "MASK")
     FUNCTION = "execute"
     CATEGORY = "Eses Nodes/Image Adjustments"
 
@@ -373,15 +373,16 @@ async def eses_levels_get_presets(request):
     presets = load_presets()
     return web.json_response(presets)
 
-
 @PromptServer.instance.routes.post("/eses_levels/get_histogram")
 async def eses_levels_get_histogram(request):
+
     data = await request.json()
     base_data_b64 = data.get("base_data_b64")
     channel_mode = data.get("channel_mode", "RGB")
 
     if not base_data_b64:
         return web.json_response({"error": "Missing image data"}, status=400)
+    
     try:
         img_bytes = base64.b64decode(base_data_b64)
         base_img = Image.open(BytesIO(img_bytes)).convert("RGB")

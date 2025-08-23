@@ -41,7 +41,7 @@
 //     default values.
 //   - Adjustable auto levels sensitivity for fine-tuned automatic adjustments.
 //
-// Version: 1.3.1
+// Version: 1.3.2
 //
 // License: See LICENSE.txt
 //
@@ -70,10 +70,10 @@ async function getPresets() {
         try {
             const response = await api.fetchApi("/eses_levels/get_presets", { cache: "no-store" });
             allPresets = await response.json();
-            console.log("[EsesImageEffectLevels] Presets loaded:", allPresets);
+            //console.log("[EsesImageEffectLevels] Presets loaded:", allPresets);
         }
         catch (e) {
-            console.error("[EsesImageEffectLevels] Failed to load presets:", e);
+            //console.error("[EsesImageEffectLevels] Failed to load presets:", e);
             allPresets = {};
         }
     }
@@ -277,7 +277,7 @@ app.registerExtension({
 
                 // Add "Preset Name" text field and "Save Preset" button
                 if (!node.widgets.find(w => w.name === "Preset Name")) {
-                    const presetNameWidget = node.addWidget("string", "Preset Name", "", {});
+                    const presetNameWidget = node.addWidget("string", "Preset Name", "", () => {}, {});
 
                     node.addWidget("button", "Save Preset", null, async () => {
                         const name = presetNameWidget.value;
